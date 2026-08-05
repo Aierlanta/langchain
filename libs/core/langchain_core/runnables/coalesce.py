@@ -7,6 +7,7 @@ one underlying execution runs and all callers receive the result.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import threading
 from abc import ABC, abstractmethod
@@ -272,24 +273,42 @@ class InMemoryCoalesceBackend(CoalesceBackend):
         self._entries: dict[str, _InFlightEntry] = {}
         self._coalesced = 0
         self._total = 0
+        # Capture the entry a joiner should wait on at `register` time so
+        # `complete` can pop the key immediately without racing `join`.
+        self._sync_join_entry = threading.local()
+        self._async_join_entry: contextvars.ContextVar[_InFlightEntry | None] = (
+            contextvars.ContextVar("inmemory_coalesce_join_entry", default=None)
+        )
+
+    def _set_sync_join_entry(self, entry: _InFlightEntry | None) -> None:
+        self._sync_join_entry.entry = entry
+
+    def _get_sync_join_entry(self) -> _InFlightEntry | None:
+        return getattr(self._sync_join_entry, "entry", None)
 
     @override
     def register(self, key: str) -> bool:
         with self._lock:
             self._total += 1
-            if key in self._entries:
+            existing = self._entries.get(key)
+            if existing is not None:
                 self._coalesced += 1
+                self._set_sync_join_entry(existing)
                 return False
             self._entries[key] = _InFlightEntry()
+            self._set_sync_join_entry(None)
             return True
 
     @override
     def join(self, key: str) -> Any:
-        with self._lock:
-            entry = self._entries.get(key)
+        entry = self._get_sync_join_entry()
         if entry is None:
-            msg = f"No in-flight coalesce entry for key: {key!r}"
-            raise KeyError(msg)
+            with self._lock:
+                entry = self._entries.get(key)
+        self._set_sync_join_entry(None)
+        if entry is None:
+            # Entry was cleared between register and join.
+            raise asyncio.CancelledError()
         entry.sync_event.wait()
         if entry.error is not None:
             raise entry.error
@@ -337,15 +356,26 @@ class InMemoryCoalesceBackend(CoalesceBackend):
 
     @override
     async def aregister(self, key: str) -> bool:
-        return self.register(key)
+        with self._lock:
+            self._total += 1
+            existing = self._entries.get(key)
+            if existing is not None:
+                self._coalesced += 1
+                self._async_join_entry.set(existing)
+                return False
+            self._entries[key] = _InFlightEntry()
+            self._async_join_entry.set(None)
+            return True
 
     @override
     async def ajoin(self, key: str) -> Any:
-        with self._lock:
-            entry = self._entries.get(key)
+        entry = self._async_join_entry.get()
         if entry is None:
-            msg = f"No in-flight coalesce entry for key: {key!r}"
-            raise KeyError(msg)
+            with self._lock:
+                entry = self._entries.get(key)
+        self._async_join_entry.set(None)
+        if entry is None:
+            raise asyncio.CancelledError()
         event = entry.ensure_async_event()
         await event.wait()
         if entry.error is not None:
