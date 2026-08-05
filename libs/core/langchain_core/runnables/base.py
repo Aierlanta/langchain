@@ -1921,6 +1921,39 @@ class Runnable(ABC, Generic[Input, Output]):
             exponential_jitter_params=exponential_jitter_params,
         )
 
+    def with_coalesce(
+        self,
+        *,
+        backend: Any | None = None,
+    ) -> Runnable[Input, Output]:
+        """Wrap this `Runnable` so concurrent identical inputs share one execution.
+
+        When multiple callers invoke with the same input at the same time, only
+        one underlying execution runs and all callers receive the result.
+
+        The coalesce key is derived from the input value only. Configuration,
+        call kwargs, and dictionary key ordering do not affect it.
+
+        Args:
+            backend: Optional backend used to coordinate in-flight executions.
+
+                Defaults to a new `InMemoryCoalesceBackend` instance. Separate
+                wrappers coalesce independently unless they share a backend.
+
+        Returns:
+            A new `Runnable` that coalesces concurrent identical requests.
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            InMemoryCoalesceBackend,
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(
+            bound=self,
+            backend=backend if backend is not None else InMemoryCoalesceBackend(),
+        )
+
     def map(self) -> Runnable[list[Input], list[Output]]:
         """Return a new `Runnable` that maps a list of inputs to a list of outputs.
 
