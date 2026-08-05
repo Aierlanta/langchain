@@ -113,6 +113,7 @@ if TYPE_CHECKING:
         CallbackManagerForChainRun,
     )
     from langchain_core.prompts.base import BasePromptTemplate
+    from langchain_core.runnables.coalesce import CoalesceBackend
     from langchain_core.runnables.fallbacks import (
         RunnableWithFallbacks as RunnableWithFallbacksT,
     )
@@ -2149,6 +2150,55 @@ class Runnable(ABC, Generic[Input, Output]):
             max_attempt_number=stop_after_attempt,
             exponential_jitter_params=exponential_jitter_params,
         )
+
+    def with_coalesce(
+        self,
+        *,
+        backend: CoalesceBackend | None = None,
+    ) -> Runnable[Input, Output]:
+        """Wrap this `Runnable` so concurrent identical inputs share one execution.
+
+        When multiple callers invoke with the same input at the same time, only
+        one underlying call runs and every caller receives that result. After the
+        in-flight call finishes, the next call with the same input runs fresh.
+
+        The coalesce key is derived from the input value only. Configuration,
+        kwargs, and dictionary key ordering do not affect it.
+
+        Coalescing applies to sync and async `invoke`, `stream`, `batch`, and
+        `batch_as_completed`. `transform`, `atransform`, and event streaming
+        pass through without coalescing.
+
+        Args:
+            backend: Optional coalesce backend. When omitted, a new
+                in-memory backend is created. Separate wrappers coalesce
+                independently unless they share the same backend.
+
+        Returns:
+            A new `Runnable` that coalesces concurrent identical requests.
+
+        Example:
+            ```python
+            from langchain_core.runnables import RunnableLambda
+
+            counter = {"n": 0}
+
+
+            def work(x: int) -> int:
+                counter["n"] += 1
+                return x * 2
+
+
+            coalesced = RunnableLambda(work).with_coalesce()
+            # Concurrent callers with input `1` share a single execution.
+            ```
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(bound=self, backend=backend)
 
     def map(self) -> Runnable[Sequence[Input], list[Output]]:
         """Return a new `Runnable` that maps a list of inputs to a list of outputs.
