@@ -410,6 +410,12 @@ class RunnableCoalesce(RunnableSerializable[Input, Output]):
         arbitrary_types_allowed=True,
     )
 
+    @classmethod
+    @override
+    def is_lc_serializable(cls) -> bool:
+        """Return `False`; coalesce backends are not serializable."""
+        return False
+
     def __init__(
         self,
         *,
