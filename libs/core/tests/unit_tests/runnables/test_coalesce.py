@@ -64,11 +64,12 @@ class _CountingHandler(BaseCallbackHandler):
 
 
 def test_exports() -> None:
-    from langchain_core import runnables
+    import langchain_core.runnables as runnables
 
     assert runnables.CoalesceBackend is CoalesceBackend
     assert runnables.CoalesceStats is CoalesceStats
     assert runnables.InMemoryCoalesceBackend is InMemoryCoalesceBackend
+    assert "RunnableCoalesce" not in runnables.__all__
     assert not hasattr(runnables, "RunnableCoalesce")
 
 
