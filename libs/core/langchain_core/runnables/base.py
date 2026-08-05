@@ -104,6 +104,7 @@ if TYPE_CHECKING:
         CallbackManagerForChainRun,
     )
     from langchain_core.prompts.base import BasePromptTemplate
+    from langchain_core.runnables.coalesce import CoalesceBackend
     from langchain_core.runnables.fallbacks import (
         RunnableWithFallbacks as RunnableWithFallbacksT,
     )
@@ -1856,6 +1857,50 @@ class Runnable(ABC, Generic[Input, Output]):
             custom_output_type=output_type,
             kwargs={},
         )
+
+    def with_coalesce(
+        self,
+        *,
+        backend: CoalesceBackend | None = None,
+    ) -> Runnable[Input, Output]:
+        """Create a new `Runnable` that coalesces concurrent identical requests.
+
+        When multiple callers invoke with the same input concurrently, only one
+        underlying execution runs and all callers receive the result.
+
+        The coalescing key is derived from the input value only. Configuration,
+        call kwargs, and dictionary key ordering do not affect it.
+
+        Args:
+            backend: Optional coalesce backend. When omitted, a new
+                `InMemoryCoalesceBackend` is created. Separate wrappers coalesce
+                independently unless they share the same backend instance.
+
+        Returns:
+            A new `Runnable` that coalesces concurrent identical requests.
+
+        Example:
+            ```python
+            from langchain_core.runnables import RunnableLambda
+
+            counter = {"n": 0}
+
+
+            def work(x: int) -> int:
+                counter["n"] += 1
+                return x * 2
+
+
+            coalesced = RunnableLambda(work).with_coalesce()
+            # Concurrent callers with the same input share one execution.
+            ```
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(bound=self, backend=backend)
 
     def with_retry(
         self,
