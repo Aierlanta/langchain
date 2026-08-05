@@ -145,10 +145,6 @@ class CoalesceBackend(ABC):
     def stats(self) -> CoalesceStats:
         """Return current coalescing statistics."""
 
-    @abstractmethod
-    def clear(self) -> None:
-        """Cancel waiters with `asyncio.CancelledError` and reset statistics."""
-
     async def aregister(self, key: str) -> bool:
         """Async variant of `register`.
 
@@ -629,7 +625,11 @@ class RunnableCoalesce(RunnableBindingBase[Input, Output]):
 
     def coalesce_clear(self) -> None:
         """Cancel in-flight waiters and reset backend statistics."""
-        self.backend.clear()
+        clear = getattr(self.backend, "clear", None)
+        if clear is None:
+            msg = f"{type(self.backend).__name__} does not support clear()"
+            raise NotImplementedError(msg)
+        clear()
 
     def _invoke(
         self,
