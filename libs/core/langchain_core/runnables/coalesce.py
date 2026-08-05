@@ -10,11 +10,6 @@ from __future__ import annotations
 import asyncio
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import (
-    AsyncIterator,
-    Iterator,
-    Sequence,
-)
 from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass
 from typing import (
@@ -39,6 +34,8 @@ from langchain_core.runnables.config import (
 from langchain_core.runnables.utils import Input, Output, gather_with_concurrency
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Iterator, Sequence
+
     from langchain_core.callbacks.manager import (
         AsyncCallbackManagerForChainRun,
         CallbackManagerForChainRun,
@@ -434,20 +431,24 @@ class InMemoryCoalesceBackend(CoalesceBackend):
         index = 0
         try:
             while True:
-                with entry.lock:
-                    if index < len(entry.chunks):
-                        chunk = entry.chunks[index]
-                        index += 1
-                    elif entry.stream_done:
+
+                def _next_chunk() -> Any:
+                    nonlocal index
+                    with entry.lock:
+                        while index >= len(entry.chunks) and not entry.stream_done:
+                            entry.cond.wait()
+                        if index < len(entry.chunks):
+                            chunk = entry.chunks[index]
+                            index += 1
+                            return chunk
                         if entry.error is not None:
                             raise entry.error
-                        return
-                    else:
-                        chunk = _UNSET
-                if chunk is not _UNSET:
-                    yield chunk
-                    continue
-                await asyncio.sleep(0)
+                        return _UNSET
+
+                chunk = await asyncio.to_thread(_next_chunk)
+                if chunk is _UNSET:
+                    return
+                yield chunk
         finally:
             self._release(key, entry)
 
@@ -472,7 +473,7 @@ def _accumulate(final: Any | None, chunk: Any) -> Any:
     if final is None:
         return chunk
     try:
-        return final + chunk  # type: ignore[operator]
+        return final + chunk
     except TypeError:
         return chunk
 
@@ -703,11 +704,18 @@ class RunnableCoalesce(RunnableBindingBase[Input, Output]):  # type: ignore[no-r
         aiter_chunks = getattr(self.backend, "aiter_chunks", None)
         entry = get_entry(key) if get_entry is not None else None
         if entry is not None and aiter_chunks is not None:
-            while (
-                not entry.chunks and not entry.stream_done and not entry.done.is_set()
-            ):
-                await asyncio.sleep(0)
-            if entry.chunks:
+
+            def _wait_for_chunks_or_done() -> bool:
+                with entry.lock:
+                    while (
+                        not entry.chunks
+                        and not entry.stream_done
+                        and not entry.done.is_set()
+                    ):
+                        entry.cond.wait(timeout=0.05)
+                    return bool(entry.chunks)
+
+            if await asyncio.to_thread(_wait_for_chunks_or_done):
                 async for chunk in aiter_chunks(key):
                     yield cast("Output", chunk)
                 return
@@ -841,8 +849,8 @@ class RunnableCoalesce(RunnableBindingBase[Input, Output]):  # type: ignore[no-r
                         self._safe_invoke,
                         inputs[i],
                         configs[i],
-                        return_exceptions,
-                        kwargs or {},
+                        return_exceptions=return_exceptions,
+                        kwargs=kwargs or {},
                     )
                     for i in indices
                 ]
@@ -867,6 +875,7 @@ class RunnableCoalesce(RunnableBindingBase[Input, Output]):  # type: ignore[no-r
         self,
         input_: Input,
         config: RunnableConfig,
+        *,
         return_exceptions: bool,
         kwargs: dict[str, Any],
     ) -> Output | Exception:
@@ -920,7 +929,10 @@ class RunnableCoalesce(RunnableBindingBase[Input, Output]):  # type: ignore[no-r
             tasks = [
                 asyncio.create_task(
                     self._asafe_invoke(
-                        inputs[i], configs[i], return_exceptions, kwargs or {}
+                        inputs[i],
+                        configs[i],
+                        return_exceptions=return_exceptions,
+                        kwargs=kwargs or {},
                     )
                 )
                 for i in indices
@@ -940,6 +952,7 @@ class RunnableCoalesce(RunnableBindingBase[Input, Output]):  # type: ignore[no-r
         self,
         input_: Input,
         config: RunnableConfig,
+        *,
         return_exceptions: bool,
         kwargs: dict[str, Any],
     ) -> Output | Exception:
