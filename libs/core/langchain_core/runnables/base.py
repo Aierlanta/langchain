@@ -104,6 +104,7 @@ if TYPE_CHECKING:
         CallbackManagerForChainRun,
     )
     from langchain_core.prompts.base import BasePromptTemplate
+    from langchain_core.runnables.coalesce import CoalesceBackend
     from langchain_core.runnables.fallbacks import (
         RunnableWithFallbacks as RunnableWithFallbacksT,
     )
@@ -114,7 +115,6 @@ if TYPE_CHECKING:
     from langchain_core.tracers.log_stream import RunLog, RunLogPatch
     from langchain_core.tracers.root_listeners import AsyncListener
     from langchain_core.tracers.schemas import Run
-
 
 Other = TypeVar("Other")
 
@@ -2020,6 +2020,55 @@ class Runnable(ABC, Generic[Input, Output]):
             fallbacks=fallbacks,
             exceptions_to_handle=exceptions_to_handle,
             exception_key=exception_key,
+        )
+
+    def with_coalesce(
+        self,
+        *,
+        backend: CoalesceBackend | None = None,
+    ) -> Runnable[Input, Output]:
+        """Wrap this `Runnable` so concurrent identical inputs share one execution.
+
+        When multiple callers invoke (or stream/batch) with the same input at the
+        same time, only one underlying execution runs. All callers receive the
+        same result. After that execution finishes, the next call with the same
+        input runs fresh.
+
+        The coalescing key is derived from the input value only. Configuration,
+        keyword arguments, and dictionary key ordering do not affect it.
+
+        Args:
+            backend: Optional coalesce backend. When omitted, an
+                `InMemoryCoalesceBackend` is created. Separate wrappers coalesce
+                independently unless they share the same backend instance.
+
+        Returns:
+            A `Runnable` that coalesces concurrent identical requests.
+
+        Example:
+            ```python
+            from langchain_core.runnables import RunnableLambda
+
+            counter = {"n": 0}
+
+
+            def work(x: int) -> int:
+                counter["n"] += 1
+                return x * 2
+
+
+            coalesced = RunnableLambda(work).with_coalesce()
+            ```
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            InMemoryCoalesceBackend,
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(
+            bound=self,
+            backend=backend if backend is not None else InMemoryCoalesceBackend(),
         )
 
     """ --- Helper methods for Subclasses --- """
