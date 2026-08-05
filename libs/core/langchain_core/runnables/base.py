@@ -104,6 +104,7 @@ if TYPE_CHECKING:
         CallbackManagerForChainRun,
     )
     from langchain_core.prompts.base import BasePromptTemplate
+    from langchain_core.runnables.coalesce import CoalesceBackend
     from langchain_core.runnables.fallbacks import (
         RunnableWithFallbacks as RunnableWithFallbacksT,
     )
@@ -2021,6 +2022,54 @@ class Runnable(ABC, Generic[Input, Output]):
             exceptions_to_handle=exceptions_to_handle,
             exception_key=exception_key,
         )
+
+    def with_coalesce(
+        self,
+        *,
+        backend: CoalesceBackend | None = None,
+    ) -> Runnable[Input, Output]:
+        """Wrap this `Runnable` so concurrent identical inputs share one execution.
+
+        When multiple callers invoke with the same input at the same time, only one
+        underlying call runs; the others wait and receive the same result. After that
+        execution finishes, the next call with the same input runs fresh.
+
+        Coalescing applies to sync and async `invoke`, `stream`, `batch`, and
+        `batch_as_completed`, sharing one backend so in-flight state is visible across
+        those methods. `transform`, `atransform`, and event streaming pass through
+        without coalescing.
+
+        Args:
+            backend: Backend that coordinates in-flight executions.
+
+                If `None`, a new in-memory backend is created for this wrapper.
+
+        Returns:
+            A new `Runnable` that coalesces concurrent identical requests.
+
+        Example:
+            ```python
+            from langchain_core.runnables import RunnableLambda
+
+            calls = 0
+
+
+            def slow(x: int) -> int:
+                nonlocal calls
+                calls += 1
+                return x + 1
+
+
+            coalesced = RunnableLambda(slow).with_coalesce()
+            # Concurrent callers with input `1` share a single execution.
+            ```
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(bound=self, backend=backend)
 
     """ --- Helper methods for Subclasses --- """
 
