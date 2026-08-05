@@ -104,6 +104,7 @@ if TYPE_CHECKING:
         CallbackManagerForChainRun,
     )
     from langchain_core.prompts.base import BasePromptTemplate
+    from langchain_core.runnables.coalesce import CoalesceBackend
     from langchain_core.runnables.fallbacks import (
         RunnableWithFallbacks as RunnableWithFallbacksT,
     )
@@ -1919,6 +1920,39 @@ class Runnable(ABC, Generic[Input, Output]):
             wait_exponential_jitter=wait_exponential_jitter,
             max_attempt_number=stop_after_attempt,
             exponential_jitter_params=exponential_jitter_params,
+        )
+
+    def with_coalesce(
+        self,
+        *,
+        backend: CoalesceBackend | None = None,
+    ) -> Runnable[Input, Output]:
+        """Create a `Runnable` that coalesces concurrent identical requests.
+
+        When multiple callers invoke with the same input concurrently, only one
+        underlying execution runs and all callers receive the result.
+
+        The coalescing key is derived from the input value only. Configuration,
+        kwargs, and dictionary key ordering do not affect the key. After an
+        execution completes, the next call with that input runs fresh.
+
+        Args:
+            backend: Optional coalesce backend. When omitted, a new
+                `InMemoryCoalesceBackend` is created. Separate wrappers coalesce
+                independently unless they share a backend.
+
+        Returns:
+            A new `Runnable` that coalesces concurrent identical requests.
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            InMemoryCoalesceBackend,
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(
+            bound=self,
+            backend=backend or InMemoryCoalesceBackend(),
         )
 
     def map(self) -> Runnable[list[Input], list[Output]]:
@@ -5951,6 +5985,8 @@ class RunnableBinding(RunnableBindingBase[Input, Output]):  # type: ignore[no-re
         `Runnable`.
     - `with_retry`: Bind a retry policy to the underlying `Runnable`.
     - `with_fallbacks`: Bind a fallback policy to the underlying `Runnable`.
+    - `with_coalesce`: Coalesce concurrent identical requests to the underlying
+        `Runnable`.
 
     Example:
     `bind`: Bind kwargs to pass to the underlying `Runnable` when running it.
