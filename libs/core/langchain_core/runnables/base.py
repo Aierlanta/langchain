@@ -104,6 +104,7 @@ if TYPE_CHECKING:
         CallbackManagerForChainRun,
     )
     from langchain_core.prompts.base import BasePromptTemplate
+    from langchain_core.runnables.coalesce import CoalesceBackend
     from langchain_core.runnables.fallbacks import (
         RunnableWithFallbacks as RunnableWithFallbacksT,
     )
@@ -1920,6 +1921,45 @@ class Runnable(ABC, Generic[Input, Output]):
             max_attempt_number=stop_after_attempt,
             exponential_jitter_params=exponential_jitter_params,
         )
+
+    def with_coalesce(
+        self,
+        *,
+        backend: CoalesceBackend | None = None,
+    ) -> Runnable[Input, Output]:
+        """Create a new `Runnable` that coalesces concurrent identical requests.
+
+        When multiple callers invoke with the same input concurrently, only one
+        underlying execution runs and all callers receive the result.
+
+        The coalesce key is derived from the input value only. Configuration,
+        keyword arguments, and dictionary key ordering do not affect the key.
+
+        Args:
+            backend: Optional coalesce backend. Defaults to a new
+                `InMemoryCoalesceBackend` local to the returned wrapper.
+
+        Returns:
+            A new `Runnable` that coalesces concurrent identical requests.
+
+        Example:
+            ```python
+            from langchain_core.runnables import RunnableLambda
+
+
+            def work(x: str) -> str:
+                return x.upper()
+
+
+            coalesced = RunnableLambda(work).with_coalesce()
+            ```
+        """
+        # Import locally to prevent circular import
+        from langchain_core.runnables.coalesce import (  # noqa: PLC0415
+            RunnableCoalesce,
+        )
+
+        return RunnableCoalesce(bound=self, backend=backend)
 
     def map(self) -> Runnable[list[Input], list[Output]]:
         """Return a new `Runnable` that maps a list of inputs to a list of outputs.
